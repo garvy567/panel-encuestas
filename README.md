@@ -7,7 +7,8 @@ Sitio web estático para abrir en Visual Studio Code, cargar `Encuestas de satis
 - Permite filtrar por mes y Unidad Administrativa.
 - Calcula el promedio de todas las respuestas numéricas disponibles en las cuatro preguntas de satisfacción (escala 0–5).
 - Muestra cantidad de encuestas, promedio sobre 5, porcentaje equivalente, promedios por pregunta y encuestas por servicio.
-- Presenta el detalle de cada respuesta y permite exportar el resultado filtrado a CSV.
+- Presenta una muestra de reseñas según el filtro de puntaje y permite descargar un informe Word del mes seleccionado o del periodo completo.
+- El informe incluye indicadores generales, distribuciones por servicio y dependencia, matriz de servicios por dependencia, promedios por criterio, análisis de calificaciones, casos representativos, comparación mensual cuando hay datos y conclusión.
 - El Excel se procesa en el navegador: no se carga a un servidor.
 
 ## Abrir en Visual Studio Code

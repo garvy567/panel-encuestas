@@ -154,8 +154,14 @@ function updateChart(canvas,old,labels,data,type,setter){
 }
 $("export").addEventListener("click",()=>{
  const list=records.filter(r=>(!$("month").value||r.month===$("month").value)&&(!$("unit").value||r.unit===$("unit").value));
- const period=$("month").value?monthName($("month").value):"Todos los meses";
+ const monthFilter=$("month").value;
  const unitFilter=$("unit").value||"Todas las unidades";
+ const sortedDates=list.map(r=>r.date).sort((a,b)=>a-b);
+ const dateLabel=date=>date.toLocaleDateString("es-CO");
+ const period=monthFilter?monthName(monthFilter):sortedDates.length
+  ?`${dateLabel(sortedDates[0])} al ${dateLabel(sortedDates[sortedDates.length-1])}`:"Sin registros";
+ const reportDate=dateLabel(new Date());
+ const questionLabels=["Solución o respuesta al requerimiento","Oportunidad del servicio","Actitud y disposición del personal","Claridad en las indicaciones"];
  const scored=list.filter(r=>r.average!==null);
  const scores=list.flatMap(r=>r.scores);
  const average=scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:null;
@@ -163,57 +169,158 @@ $("export").addEventListener("click",()=>{
  const negative=scored.filter(r=>r.average<4);
  const positiveSample=[...positive].sort((a,b)=>b.average-a.average||b.date-a.date).slice(0,5);
  const negativeSample=[...negative].sort((a,b)=>a.average-b.average||b.date-a.date).slice(0,5);
+ const belowPerfect=scored.filter(r=>r.average<5);
+ const belowPerfectSample=[...belowPerfect].sort((a,b)=>a.average-b.average||a.date-b.date).slice(0,5);
  const positivePercent=scored.length?(positive.length/scored.length*100):0;
  const negativePercent=scored.length?(negative.length/scored.length*100):0;
-
+ const fmtPercent=value=>value.toFixed(1).replace(".",",")+"%";
+ const percentage=count=>list.length?fmtPercent(count/list.length*100):"0,0%";
+ const scorePercentage=count=>scored.length?fmtPercent(count/scored.length*100):"0,0%";
+ const fmt=value=>value===null||!Number.isFinite(value)?"Sin datos":value.toFixed(2).replace(".",",");
+ const averageOf=rows=>{
+  const values=rows.flatMap(r=>COL.questions.map(q=>num(originalValue(r.id,q))).filter(v=>v!==null));
+  return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
+ };
+ const groupBy=(rows,key)=>rows.reduce((groups,row)=>{
+  const value=row[key]||"Sin especificar";
+  (groups[value]||(groups[value]=[])).push(row);
+  return groups;
+ },{});
+ const serviceGroups=groupBy(list,"service");
+ const unitGroups=groupBy(list,"unit");
+ const serviceRows=Object.entries(serviceGroups).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0],"es"));
+ const unitRows=Object.entries(unitGroups).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0],"es"));
+ const serviceUnitCount=(unit,service)=>list.filter(r=>r.unit===unit&&r.service===service).length;
  const questionRows=COL.questions.map((question,index)=>{
-  const values=list.map(r=>originalValue(r.id,question)).map(num).filter(value=>value!==null);
-  const questionAverage=values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
-  return [["Solución","Oportunidad","Actitud","Claridad"][index],questionAverage===null?"Sin datos":questionAverage.toFixed(2)+" / 5"];
+  const values=list.map(r=>num(originalValue(r.id,question))).filter(value=>value!==null);
+  return {label:questionLabels[index],average:values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null};
  });
- const serviceCounts={};
- list.forEach(r=>serviceCounts[r.service]=(serviceCounts[r.service]||0)+1);
- const serviceRows=Object.entries(serviceCounts).sort((a,b)=>b[1]-a[1]);
- const dominantService=serviceRows[0]?.[0]||"No disponible";
+ const lowestQuestion=[...questionRows].filter(row=>row.average!==null).sort((a,b)=>a.average-b.average)[0];
+ const highestQuestion=[...questionRows].filter(row=>row.average!==null).sort((a,b)=>b.average-a.average)[0];
+ const dominantService=serviceRows[0];
+ const dominantUnit=unitRows[0];
+ const perfectCount=scored.filter(r=>Math.abs(r.average-5)<1e-9).length;
+ const notPerfectCount=scored.length-perfectCount;
  const qualification=average===null?"Sin datos suficientes":
   average>=4.5?"Excelente":average>=4?"Positiva":average>=3?"Regular":"Negativa";
  const conclusion=average===null
-  ?`No fue posible emitir una conclusión cuantitativa porque no hay puntajes disponibles para el periodo ${period} y la unidad ${unitFilter}.`
-  :`El análisis correspondiente a ${period}, para ${unitFilter}, presenta una valoración ${qualification.toLowerCase()} con un promedio general de ${average.toFixed(2)} sobre 5. Se identificaron ${positive.length} reseñas positivas (${positivePercent.toFixed(1)}%) y ${negative.length} reseñas negativas (${negativePercent.toFixed(1)}%). El servicio con mayor cantidad de respuestas fue ${dominantService}.`;
-
- const reviewTable=rows=>rows.length?rows.sort((a,b)=>b.average-a.average||b.date-a.date).map(r=>
-  `<tr><td>${r.date.toLocaleDateString("es-CO")}</td><td>${escapeHtml(r.service)}</td><td>${escapeHtml(r.unit)}</td><td>${r.average.toFixed(2)} / 5</td><td>${escapeHtml(r.suggestion||"Sin comentarios")}</td></tr>`
- ).join(""):'<tr><td colspan="5">No hay reseñas en esta categoría.</td></tr>';
+  ?`No se encontraron puntajes válidos para el periodo ${period} y el filtro de unidad ${unitFilter}; por tanto, no es posible establecer una valoración general.`
+  :`Durante ${period} se analizaron ${list.length} encuestas para ${unitFilter}. La calificación promedio fue ${fmt(average)} sobre 5, con una valoración ${qualification.toLowerCase()}. ${perfectCount} encuestas (${scorePercentage(perfectCount)}) obtuvieron 5,00 y ${negative.length} (${fmtPercent(negativePercent)}) tuvieron promedio inferior a 4,00. ${lowestQuestion?`El criterio con menor promedio fue “${lowestQuestion.label}” (${fmt(lowestQuestion.average)}).`:""} ${dominantService?`El servicio con mayor participación fue “${dominantService[0]}” con ${dominantService[1].length} encuestas (${percentage(dominantService[1].length)}).`:""} ${dominantUnit?`La dependencia con más respuestas fue “${dominantUnit[0]}” con ${dominantUnit[1].length} (${percentage(dominantUnit[1].length)}).`:""}`;
+ const table=(headers,rows,className="")=>`<table${className?` class="${className}"`:""}><thead><tr>${headers.map(h=>`<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell===null||cell===undefined?"—":cell}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}">No hay datos para los filtros seleccionados.</td></tr>`}</tbody></table>`;
+ const reviewTable=rows=>table(["Fecha","Servicio","Dependencia","Promedio","Comentario / sugerencia"],
+  [...rows].map(r=>[dateLabel(r.date),escapeHtml(r.service),escapeHtml(r.unit),fmt(r.average)+" / 5",escapeHtml(r.suggestion||"Sin comentario registrado")]));
+ const serviceTableRows=serviceRows.map(([name,rows])=>[
+  escapeHtml(name),rows.length,percentage(rows.length),averageOf(rows)===null?"Sin datos":fmt(averageOf(rows))+" / 5"
+ ]);
+ serviceTableRows.push(["<strong>Total</strong>",`<strong>${list.length}</strong>`,`<strong>${list.length?fmtPercent(100):"0,0%"}</strong>`,`<strong>${average===null?"Sin datos":fmt(average)+" / 5"}</strong>`]);
+ const unitTableRows=unitRows.map(([name,rows])=>[
+  escapeHtml(name),rows.length,percentage(rows.length),averageOf(rows)===null?"Sin datos":fmt(averageOf(rows))
+ ]);
+ unitTableRows.push(["<strong>Total</strong>",`<strong>${list.length}</strong>`,`<strong>${list.length?fmtPercent(100):"0,0%"}</strong>`,`<strong>${average===null?"Sin datos":fmt(average)+" / 5"}</strong>`]);
+ const matrixRows=unitRows.map(([unit,rows])=>[
+  escapeHtml(unit),...serviceRows.map(([service])=>serviceUnitCount(unit,service)),rows.length
+ ]);
+ matrixRows.push(["<strong>Total</strong>",...serviceRows.map(([,rows])=>`<strong>${rows.length}</strong>`),`<strong>${list.length}</strong>`]);
+ const scoredDistribution=[
+  ["Promedio exacto de 5,00",perfectCount,scorePercentage(perfectCount)],
+  ["Promedio inferior a 5,00",notPerfectCount,scorePercentage(notPerfectCount)],
+  ["Total con puntaje",scored.length,scored.length?fmtPercent(100):"0,0%"]
+ ];
+ const criteriaRows=questionRows.map(row=>[escapeHtml(row.label),row.average===null?"Sin datos":fmt(row.average)+" / 5"]);
+ const scoreCaseRows=belowPerfectSample.map(r=>[
+  dateLabel(r.date),escapeHtml(r.unit),escapeHtml(r.service),
+  ...COL.questions.map(q=>{const value=num(originalValue(r.id,q));return value===null?"—":fmt(value)}),
+  fmt(r.average),escapeHtml(r.suggestion||"Sin comentario registrado")
+ ]);
+ const monthKeys=[...new Set(records.filter(r=>!unitFilter||unitFilter==="Todas las unidades"||r.unit===unitFilter).map(r=>r.month))].sort();
+ const selectedMonthIndex=monthKeys.indexOf(monthFilter);
+ const compareKeys=monthFilter
+  ?(selectedMonthIndex>0?monthKeys.slice(selectedMonthIndex-1,selectedMonthIndex+1):[monthFilter])
+  :monthKeys;
+ const compareRows=compareKeys.map(key=>{
+  const monthRecords=records.filter(r=>r.month===key&&(!$("unit").value||r.unit===$("unit").value));
+  const monthScored=monthRecords.filter(r=>r.average!==null);
+  const monthAvg=averageOf(monthRecords);
+  const topService=Object.entries(groupBy(monthRecords,"service")).sort((a,b)=>b[1].length-a[1].length)[0];
+  return [escapeHtml(monthName(key)),monthRecords.length,monthAvg===null?"Sin datos":fmt(monthAvg)+" / 5",
+   monthScored.filter(r=>r.average<5).length,topService?`${escapeHtml(topService[0])} (${topService[1].length})`:"Sin datos"];
+ });
+ const compareLabel=monthFilter
+  ?compareKeys.length>1?"Comparativo con el mes anterior disponible":"No hay un mes anterior disponible en el archivo"
+  :"Evolución mensual del periodo cargado";
+ const strengthPoints=[];
+ if(average!==null)strengthPoints.push(`Promedio global de ${fmt(average)} sobre 5 (${qualification.toLowerCase()}).`);
+ if(positive.length)strengthPoints.push(`${positive.length} reseñas positivas (promedio igual o superior a 4,00), equivalentes al ${fmtPercent(positivePercent)} de las encuestas con puntaje.`);
+ if(highestQuestion)strengthPoints.push(`El criterio mejor calificado fue “${highestQuestion.label}” (${fmt(highestQuestion.average)}).`);
+ if(dominantService)strengthPoints.push(`“${dominantService[0]}” concentró la mayor participación (${percentage(dominantService[1].length)}).`);
+ const improvementPoints=[];
+ if(negative.length)improvementPoints.push(`${negative.length} encuestas tuvieron promedio inferior a 4,00; revisar los comentarios asociados y priorizar el seguimiento de las calificaciones más bajas.`);
+ if(lowestQuestion)improvementPoints.push(`Revisar oportunidades de mejora en “${lowestQuestion.label}”, el criterio de menor promedio (${fmt(lowestQuestion.average)}).`);
+ if(!negative.length&&average!==null)improvementPoints.push("No se registraron promedios inferiores a 4,00; mantener el seguimiento de los casos con puntajes por debajo de 5,00.");
+ const listHtml=items=>items.length?`<ul>${items.map(item=>`<li>${escapeHtml(item)}</li>`).join("")}</ul>`:"<p>No hay información suficiente para identificar elementos en esta categoría.</p>";
+ const periodHeading=monthFilter?`Mes de ${monthName(monthFilter)}`:"Consolidado del periodo";
  const documentHtml=`<!doctype html>
 <html><head><meta charset="utf-8"><title>Informe de encuestas</title>
 <style>
-body{font-family:Calibri,Arial,sans-serif;color:#172b4d;font-size:11pt;line-height:1.35;margin:24px}
-h1{color:#10284b;font-size:20pt}h2{color:#2457d6;font-size:14pt;border-bottom:1px solid #d7e3ff;padding-bottom:4px}
-table{border-collapse:collapse;width:100%;margin:8px 0 16px}th{background:#2457d6;color:white}th,td{border:1px solid #b9c5d6;padding:6px;text-align:left;vertical-align:top}
-.summary{background:#edf3ff;border:1px solid #d7e3ff;padding:12px;margin:10px 0}.label{font-weight:bold}
+@page{size:Letter;margin:2cm 1.7cm}body{font-family:Arial,Calibri,sans-serif;color:#111;font-size:10pt;line-height:1.4;margin:0}
+h1{color:#111;font-size:19pt;text-align:center;margin:24px 0 8px}h2{color:#111;font-size:13pt;margin:20px 0 8px;page-break-after:avoid}
+p{margin:8px 0}table{border-collapse:collapse;width:100%;margin:8px 0 14px;page-break-inside:auto;table-layout:auto}
+thead{display:table-header-group}tr{page-break-inside:avoid}th{background:#205967;color:white;font-weight:bold}
+th,td{border:1px solid #111;padding:6px;text-align:left;vertical-align:middle;word-break:normal}
+tbody tr:nth-child(even) td{background:#f1f1f1}
+tbody tr:last-child td strong{font-weight:bold}
+.indicator-table td:first-child{width:58%;font-weight:500}
+.matrix-table{font-size:8pt}
+.matrix-table th,.matrix-table td{padding:4px 3px}
+.case-table{font-size:7.5pt}
+.case-table th,.case-table td{padding:4px 3px}
+.title{font-size:11pt;text-align:center;font-weight:bold;margin:0 0 8px}.byline{text-align:center;margin:10px 0}.report-date{text-align:right}
+.lead{font-size:10pt}.section-note{font-style:italic}
+.cover{margin:24px 0 18px}
 </style></head><body>
-<h1>Informe de encuestas de satisfacción</h1>
-<p><span class="label">Periodo:</span> ${escapeHtml(period)}<br><span class="label">Unidad administrativa:</span> ${escapeHtml(unitFilter)}</p>
-<h2>Resumen general</h2>
-<div class="summary">
-<p><span class="label">Total de encuestas:</span> ${list.length}<br>
-<span class="label">Promedio general:</span> ${average===null?"Sin datos":average.toFixed(2)+" / 5"}<br>
-<span class="label">Porcentaje de satisfacción:</span> ${average===null?"Sin datos":(average/5*100).toFixed(1)+"%"}<br>
-<span class="label">Reseñas positivas:</span> ${positive.length} (${positivePercent.toFixed(1)}%)<br>
-<span class="label">Reseñas negativas:</span> ${negative.length} (${negativePercent.toFixed(1)}%)</p>
-</div>
-<h2>Promedio por pregunta</h2>
-<table><tr><th>Pregunta / dimensión</th><th>Promedio</th></tr>${questionRows.map(row=>`<tr><td>${escapeHtml(row[0])}</td><td>${escapeHtml(row[1])}</td></tr>`).join("")}</table>
-<h2>Encuestas por servicio</h2>
-<table><tr><th>Servicio</th><th>Cantidad</th></tr>${serviceRows.map(row=>`<tr><td>${escapeHtml(row[0])}</td><td>${row[1]}</td></tr>`).join("")||'<tr><td colspan="2">Sin datos</td></tr>'}</table>
-<h2>Resumen de reseñas positivas</h2>
-<p>Se consideran positivas las encuestas con promedio igual o superior a 4.00. Total: ${positive.length}. Se muestran las 5 mejores como muestra representativa.</p>
-<table><tr><th>Fecha</th><th>Servicio</th><th>Unidad</th><th>Promedio</th><th>Comentario</th></tr>${reviewTable(positiveSample)}</table>
-<h2>Resumen de reseñas negativas</h2>
-<p>Se consideran negativas las encuestas con promedio inferior a 4.00. Total: ${negative.length}. Se muestran las 5 de menor puntaje como muestra representativa.</p>
-<table><tr><th>Fecha</th><th>Servicio</th><th>Unidad</th><th>Promedio</th><th>Comentario</th></tr>${reviewTable(negativeSample)}</table>
-<h2>Conclusión</h2>
-<p>${escapeHtml(conclusion)}</p>
+<p class="report-date">${reportDate}</p>
+<div class="cover"><h1>INFORME GENERAL DE ENCUESTAS DE SATISFACCIÓN</h1><p class="title">${escapeHtml(periodHeading.toUpperCase())}</p>
+<p class="byline">Periodo evaluado: ${escapeHtml(period)}</p><p class="byline">Unidad administrativa: ${escapeHtml(unitFilter)}</p></div>
+<p class="lead">Los resultados presentados corresponden al consolidado de encuestas de satisfacción del periodo seleccionado.</p>
+<h2>Indicadores generales</h2>
+${table(["Indicador","Valor"],[
+ ["Total de encuestas analizadas",String(list.length)],
+ ["Calificación promedio general",average===null?"Sin datos":fmt(average)+" / 5,00"],
+ ["Pregunta con menor promedio",lowestQuestion?`${escapeHtml(lowestQuestion.label)} (${fmt(lowestQuestion.average)})`:"Sin datos"],
+ ["Servicio con mayor participación",dominantService?`${escapeHtml(dominantService[0])} - ${dominantService[1].length} (${percentage(dominantService[1].length)})`:"Sin datos"],
+ ["Dependencia con mayor participación",dominantUnit?`${escapeHtml(dominantUnit[0])} - ${dominantUnit[1].length} (${percentage(dominantUnit[1].length)})`:"Sin datos"]
+],"indicator-table")}
+<h2>1. Total de encuestas del periodo</h2>
+<p>Se registraron ${list.length} encuestas para ${escapeHtml(period)} y el filtro de unidad ${escapeHtml(unitFilter)}. El promedio general calculado sobre las respuestas válidas fue <strong>${average===null?"sin datos":fmt(average)+" sobre 5,00"}</strong>.</p>
+<p>De las encuestas con puntaje, ${perfectCount} (${scorePercentage(perfectCount)}) obtuvieron promedio 5,00 y ${notPerfectCount} (${scorePercentage(notPerfectCount)}) registraron un promedio inferior a 5,00.</p>
+<h2>2. Distribución de encuestas por servicio evaluado</h2>
+${table(["Servicio evaluado","Encuestas","Participación","Calificación promedio"],serviceTableRows)}
+<p>${dominantService?`“${escapeHtml(dominantService[0])}” concentra la mayor cantidad de encuestas del periodo.`:"No se identificó un servicio con respuestas."}</p>
+<h2>3. Distribución por dependencia</h2>
+${table(["Dependencia","Encuestas","Participación","Calificación promedio"],unitTableRows)}
+<p>${dominantUnit?`“${escapeHtml(dominantUnit[0])}” presenta la mayor participación, con ${dominantUnit[1].length} encuestas (${percentage(dominantUnit[1].length)}).`:"No se identificaron dependencias con respuestas."}</p>
+<h2>4. Detalle por dependencia y servicio evaluado</h2>
+<div class="matrix">${table(["Dependencia",...serviceRows.map(([service])=>service),"Total"],matrixRows,"matrix-table")}</div>
+<p class="section-note"><strong>Lectura del cuadro:</strong> cada fila corresponde a una dependencia y cada columna a un servicio. El valor indica el número de encuestas de esa dependencia para ese servicio; la columna Total suma sus encuestas.</p>
+<h2>5. Calificación promedio por criterio</h2>
+${table(["Criterio evaluado","Promedio"],criteriaRows)}
+<h2>6. Análisis de calificaciones obtenidas</h2>
+<p>La distribución siguiente distingue los promedios individuales exactos de 5,00 de aquellos inferiores a 5,00. Las reseñas negativas se contabilizan aparte como encuestas con promedio inferior a 4,00.</p>
+${table(["Promedio final por encuesta","Encuestas","Participación"],scoredDistribution)}
+<p><strong>Casos con calificaciones inferiores a 5,00 (muestra de hasta 5 casos):</strong></p>
+${table(["Fecha","Dependencia","Servicio",...questionLabels,"Promedio","Observación"],scoreCaseRows,"case-table")}
+<h2>7. Comparativo respecto al periodo anterior</h2>
+<p>${escapeHtml(compareLabel)}. ${monthFilter&&compareKeys.length===1?"El archivo no contiene un mes anterior para comparar.":""}</p>
+${table(["Mes","Encuestas","Promedio general","Promedios inferiores a 5,00","Servicio con mayor participación"],compareRows)}
+${monthFilter&&compareKeys.length===2?`<p>El comparativo presenta los datos del mes anterior disponible y del mes seleccionado, aplicando el filtro de unidad indicado.</p>`:""}
+<h2>8. Observaciones relevantes</h2>
+<p><strong>Fortalezas identificadas:</strong></p>${listHtml(strengthPoints)}
+<p><strong>Aspectos destacados para fortalecer:</strong></p>${listHtml(improvementPoints)}
+<p><strong>Muestra de reseñas positivas:</strong> se consideran positivas las encuestas con promedio igual o superior a 4,00. Total: ${positive.length} (${fmtPercent(positivePercent)}). Se presentan hasta cinco de mayor puntaje.</p>
+${reviewTable(positiveSample)}
+<p><strong>Muestra de reseñas negativas:</strong> se consideran negativas las encuestas con promedio inferior a 4,00. Total: ${negative.length} (${fmtPercent(negativePercent)}). Se presentan hasta cinco de menor puntaje.</p>
+${reviewTable(negativeSample)}
+<h2>9. Conclusión general</h2><p>${escapeHtml(conclusion)}</p>
 </body></html>`;
  const blob=new Blob(["\ufeff",documentHtml],{type:"application/msword;charset=utf-8"});
  const a=document.createElement("a");
