@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Panel de satisfacción</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root{--ink:#172b4d;--muted:#68778d;--line:#e5eaf1;--blue:#2457d6;--bg:#f4f7fb;--green:#16845b}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:'DM Sans',sans-serif}
+    header{background:#10284b;color:white;padding:24px max(22px,calc((100vw - 1200px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}
+    h1,h2,h3,p{margin-top:0}h1{font:800 25px Manrope;margin-bottom:5px}.sub{color:#c5d3e8;font-size:13px}
+    .wrap{max-width:1200px;margin:26px auto;padding:0 20px}.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:18px}
+    .upload{background:white;border:1px dashed #9aabc4;border-radius:12px;padding:12px 16px;display:flex;gap:10px;align-items:center}
+    input,select,button{font:inherit}input[type=file]{max-width:220px;font-size:13px}
+    select{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:white;color:var(--ink)}
+    button{border:0;border-radius:9px;background:var(--blue);color:white;padding:10px 15px;font-weight:700;cursor:pointer}button.secondary{background:#e9efff;color:#2149ae}
+    .status{font-size:13px;color:var(--muted);margin-left:auto}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:16px 0}
+    .card{background:white;border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 3px 12px #1b355408}
+    .metric-label{font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+    .metric{font:800 30px Manrope;margin:9px 0 2px}.hint{font-size:12px;color:var(--muted)}
+    .two{display:grid;grid-template-columns:1.1fr .9fr;gap:14px}.card h2{font:700 16px Manrope;margin-bottom:16px}
+    .chartbox{height:270px;position:relative}.table-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;min-width:760px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+    .score{font-weight:800;color:var(--green)}.empty{text-align:center;padding:34px;color:var(--muted)}
+    .notice{background:#edf3ff;border:1px solid #d7e3ff;padding:14px 16px;border-radius:12px;color:#25457d;font-size:13px;line-height:1.5}
+    footer{text-align:center;color:#8a96a8;font-size:12px;padding:24px}
+    @media(max-width:850px){.grid{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}}
+    @media(max-width:480px){.grid{grid-template-columns:1fr 1fr}.metric{font-size:25px}.wrap{padding:0 12px}}
+  </style>
+</head>
+<body>
+<header>
+  <div><h1>Panel de satisfacción</h1><div class="sub">Análisis mensual de encuestas de servicio</div></div>
+  <div class="sub">Dashboard · Encuestas</div>
+</header>
+<main class="wrap">
+  <div class="notice" id="welcome">Carga el archivo <b>Encuestas de satisfacción.xlsx</b> para consultar los resultados. El archivo se procesa localmente en tu navegador; no se envía a un servidor.</div>
+  <div class="toolbar" style="margin-top:16px">
+    <label class="upload"><span>📄</span><b>Seleccionar Excel</b><input id="file" type="file" accept=".xlsx,.xls"></label>
+    <label>Mes <select id="month" disabled><option value="">Todos los meses</option></select></label>
+    <label>Unidad <select id="unit" disabled><option value="">Todas las unidades</option></select></label>
+    <button id="export" class="secondary" disabled>Exportar resultados CSV</button>
+    <span class="status" id="status">Esperando archivo…</span>
+  </div>
+  <section class="grid">
+    <article class="card"><div class="metric-label">Promedio del mes</div><div class="metric" id="average">—</div><div class="hint">Escala de 1 a 5 puntos</div></article>
+    <article class="card"><div class="metric-label">Encuestas</div><div class="metric" id="count">—</div><div class="hint">Respuestas del periodo</div></article>
+    <article class="card"><div class="metric-label">Satisfacción</div><div class="metric" id="percent">—</div><div class="hint">Promedio expresado sobre 100%</div></article>
+    <article class="card"><div class="metric-label">Unidades administrativas</div><div class="metric" id="units">—</div><div class="hint">Con respuestas en el filtro</div></article>
+  </section>
+  <section class="two">
+    <article class="card"><h2>Promedio por pregunta</h2><div class="chartbox"><canvas id="questionsChart"></canvas></div></article>
+    <article class="card"><h2>Encuestas por servicio</h2><div class="chartbox"><canvas id="servicesChart"></canvas></div></article>
+  </section>
+  <article class="card" style="margin-top:14px">
+    <div class="table-head"><h2>Detalle de encuestas</h2><span class="hint" id="shown"></span></div>
+    <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio evaluado</th><th>Unidad administrativa</th><th>Promedio respuesta</th><th>Comentarios / sugerencias</th></tr></thead><tbody id="tbody"><tr><td colspan="5" class="empty">Carga un archivo Excel para ver los registros.</td></tr></tbody></table></div>
+  </article>
+</main>
+<footer>Panel de satisfacción · Los datos permanecen en este dispositivo mientras usas la página.</footer>
+<script>
+const COL={date:"Hora de inicio",service:"Servicio evaluado",unit:"Unidad Administrativa",suggestion:"Sugerencias y/o recomendaciones",
+ questions:["¿Se dio solución o respuesta a sus requerimientos?","¿Los servicios fueron prestados de manera oportuna?","¿Cómo califica la actitud y disposición del personal que atendió sus requerimientos?","¿Las indicaciones del personal que atendió sus requerimientos fueron claras?"]};
+let records=[], qChart=null, sChart=null;
+const $=id=>document.getElementById(id);
+function asDate(v){
+  if(v instanceof Date && !isNaN(v)) return v;
+  if(typeof v==="number" && window.XLSX) return XLSX.SSF.parse_date_code(v) ? new Date(Date.UTC(1899,11,30)+v*86400000) : null;
+  const d=new Date(v); return isNaN(d)?null:d;
+}
+function monthKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;}
+function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleDateString("es-CO",{month:"long",year:"numeric"});}
+function num(v){if(v===null||v===undefined||String(v).trim()==="")return null;const n=Number(String(v).replace(",","."));return Number.isFinite(n)&&n>=0&&n<=5?n:null;}
+$("file").addEventListener("change",async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  const data=await file.arrayBuffer(), book=XLSX.read(data,{type:"array",cellDates:true});
+  const sheet=book.Sheets[book.SheetNames[0]], json=XLSX.utils.sheet_to_json(sheet,{defval:null});
+  sourceRows=json;
+  records=json.map((r,i)=>{
+   const date=asDate(r[COL.date]);const scores=COL.questions.map(q=>num(r[q])).filter(v=>v!==null);
+   return {id:i,date,month:date?monthKey(date):"",service:String(r[COL.service]||"Sin especificar"),unit:String(r[COL.unit]||"Sin especificar"),
+    suggestion:String(r[COL.suggestion]||"").trim(),scores,average:scores.length?scores.reduce((a,b)=>a+b,0)/scores.length:null};
+  }).filter(r=>r.date);
+  if(!records.length)throw new Error("No se encontraron fechas válidas. Verifica que la hoja tenga la columna “Hora de inicio”.");
+  const months=[...new Set(records.map(r=>r.month))].sort();
+  $("month").innerHTML='<option value="">Todos los meses</option>'+months.map(m=>`<option value="${m}">${monthName(m)}</option>`).join("");
+  const units=[...new Set(records.map(r=>r.unit))].sort();
+  $("unit").innerHTML='<option value="">Todas las unidades</option>'+units.map(u=>`<option>${escapeHtml(u)}</option>`).join("");
+  $("month").disabled=$("unit").disabled=$("export").disabled=false;
+  $("welcome").style.display="none";$("status").textContent=`${records.length.toLocaleString("es-CO")} registros cargados · ${file.name}`;
+  render();
+ }catch(err){$("status").textContent="Error al leer el archivo";$("welcome").textContent=err.message;}
+});
+$("month").addEventListener("change",render);$("unit").addEventListener("change",render);
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function render(){
+ const list=records.filter(r=>(!$("month").value||r.month===$("month").value)&&(!$("unit").value||r.unit===$("unit").value));
+ const vals=list.flatMap(r=>r.scores), avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null;
+ $("average").textContent=avg===null?"—":avg.toFixed(2)+" / 5";
+ $("count").textContent=list.length.toLocaleString("es-CO");
+ $("percent").textContent=avg===null?"—":(avg/5*100).toFixed(1)+"%";
+ $("units").textContent=new Set(list.map(r=>r.unit)).size;
+ const qAvgs=COL.questions.map(q=>{const a=list.map(r=>num(originalValue(r.id,q))).filter(v=>v!==null);return a.length?a.reduce((x,y)=>x+y,0)/a.length:null;});
+ updateChart("questionsChart",qChart,["Solución","Oportunidad","Actitud","Claridad"],qAvgs.map(v=>v===null?0:+v.toFixed(2)),"bar",c=>qChart=c);
+ const counts={};list.forEach(r=>counts[r.service]=(counts[r.service]||0)+1);
+ updateChart("servicesChart",sChart,Object.keys(counts),Object.values(counts),"doughnut",c=>sChart=c);
+ $("shown").textContent=`${list.length} registros`;
+ $("tbody").innerHTML=list.slice().sort((a,b)=>b.date-a.date).map(r=>`<tr><td>${r.date.toLocaleDateString("es-CO")}</td><td>${escapeHtml(r.service)}</td><td>${escapeHtml(r.unit)}</td><td class="score">${r.average===null?"—":r.average.toFixed(2)+" / 5"}</td><td>${escapeHtml(r.suggestion||"—")}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">No hay registros para los filtros seleccionados.</td></tr>';
+}
+let sourceRows=[];
+function originalValue(id,q){return sourceRows[id]?.[q];}
+function updateChart(canvas,old,labels,data,type,setter){
+ if(old)old.destroy();
+ const chart=new Chart($(canvas),{type,data:{labels,datasets:[{label:type==="bar"?"Promedio":"Cantidad",data,backgroundColor:["#2457d6","#3e78e8","#75a0ef","#a8c1f5","#16845b","#65b89b"],borderWidth:0,borderRadius:type==="bar"?7:0}]},
+ options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:type==="doughnut",position:"bottom"}},scales:type==="bar"?{y:{beginAtZero:true,max:5,ticks:{stepSize:1}}}:{}}});
+ setter(chart);
+}
+$("export").addEventListener("click",()=>{
+ const list=records.filter(r=>(!$("month").value||r.month===$("month").value)&&(!$("unit").value||r.unit===$("unit").value));
+ const lines=[["Fecha","Servicio","Unidad administrativa","Promedio","Sugerencias"],...list.map(r=>[r.date.toLocaleDateString("es-CO"),r.service,r.unit,r.average?.toFixed(2)||"",r.suggestion])];
+ const csv="\uFEFF"+lines.map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(";")).join("\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));a.download="resultados_encuestas.csv";a.click();URL.revokeObjectURL(a.href);
+});
+</script>
+</body></html>
